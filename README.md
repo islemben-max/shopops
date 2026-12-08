@@ -1,180 +1,122 @@
-![Banner](./docs/images/banner.png)
+# ShopOps — Automated Deployment of an E-Commerce Platform on Amazon EKS (Learner Lab)
 
-<div align="center">
-  <div align="center">
+University of Constantine 2 • NTIC Faculty • DevOps & AWS Cloud Module
 
-[![Stars](https://img.shields.io/github/stars/aws-containers/retail-store-sample-app)](Stars)
-![GitHub License](https://img.shields.io/github/license/aws-containers/retail-store-sample-app?color=green)
-![Dynamic JSON Badge](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Faws-containers%2Fretail-store-sample-app%2Frefs%2Fheads%2Fmain%2F.release-please-manifest.json&query=%24%5B%22.%22%5D&label=release)
-![GitHub Release Date](https://img.shields.io/github/release-date/aws-containers/retail-store-sample-app)
+## Architecture Overview
+- **CI/CD Pipeline:** GitHub Webhook → Jenkins (`t3.small` + `LabInstanceProfile`) → Docker → Trivy → Amazon ECR → `kubectl` deploy to EKS
+- **Network & Compute:** Public-only VPC `10.0.0.0/16` (2 AZs, no NAT Gateway to save \$35/mo) + Amazon EKS v1.30 (`eks-shopops`, 2× `t3.medium`, `LabRole`) + `aws-ebs-csi-driver`
+- **Microservices & Data:** `retail` namespace (`ui`, `catalog`, `carts`, `orders`, `checkout`) + LoadBalancer on `ui` + DynamoDB `shopops-carts`
+- **Observability & Serverless:** `monitoring` namespace (`kube-prometheus-stack` with `gp3` EBS PVCs + `ShopOpsPodCrashLooping` rule) + CloudWatch CPU > 75% Alarm → SNS → Python Lambda (`LabRole`) → DynamoDB `shopops-incidents` + S3 JSON archive
 
-  </div>
+---
 
-  <strong>
-  <h2>AWS Containers Retail Sample</h2>
-  </strong>
-</div>
+## Prerequisites (Windows / Local Machine)
 
-This is a sample application designed to illustrate various concepts related to containers on AWS. It presents a sample retail store application including a product catalog, shopping cart and checkout.
+1. **Install required CLI tools** (PowerShell):
+   ```powershell
+   winget install Amazon.AWSCLI Hashicorp.Terraform Helm.Helm GitHub.cli
+   ```
+   *(Restart your terminal after installing so `aws`, `terraform`, `helm`, and `gh` are in `PATH`.)*
 
-It provides:
+2. **Fork & clone the reference repository:**
+   - Fork `https://github.com/aws-containers/retail-store-sample-app` on GitHub under the name **`shopops`**.
+   - Clone your fork and copy these ShopOps files (`terraform/`, `lambda/`, `k8s/`, `monitoring/`, `scripts/`, `docs/`, `Jenkinsfile`, `README.md`) into the root of `shopops`.
 
-- A demo store-front application with themes, pages to show container and application topology information, generative AI chat bot and utility functions for experimentation and demos.
-- An optional distributed component architecture using various languages and frameworks
-- A variety of different persistence backends for the various components like MariaDB (or MySQL), DynamoDB and Redis
-- The ability to run in different container orchestration technologies like Docker Compose, Kubernetes etc.
-- Pre-built container images for both x86-64 and ARM64 CPU architectures
-- All components instrumented for Prometheus metrics and OpenTelemetry OTLP tracing
-- Support for Istio on Kubernetes
-- Load generator which exercises all of the infrastructure
+3. **Configure AWS Academy Learner Lab credentials:**
+   - Start the Learner Lab session, click **AWS Details → AWS CLI → Show**, and paste the `[default]` credentials into `~/.aws/credentials` (or export `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` and `AWS_DEFAULT_REGION=us-east-1`).
 
-See the [features documentation](./docs/features.md) for more information.
+---
 
-**This project is intended for educational purposes only and not for production use**
+## 7-Step Execution Runbook
 
-![Screenshot](/docs/images/screenshot.png)
-
-## Application Architecture
-
-The application has been deliberately over-engineered to generate multiple de-coupled components. These components generally have different infrastructure dependencies, and may support multiple "backends" (example: Carts service supports MongoDB or DynamoDB).
-
-![Architecture](/docs/images/architecture.png)
-
-| Component                  | Language | Container Image                                                             | Helm Chart                                                                        | Description                             |
-| -------------------------- | -------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------- |
-| [UI](./src/ui/)            | Java     | [Link](https://gallery.ecr.aws/aws-containers/retail-store-sample-ui)       | [Link](https://gallery.ecr.aws/aws-containers/retail-store-sample-ui-chart)       | Store user interface                    |
-| [Catalog](./src/catalog/)  | Go       | [Link](https://gallery.ecr.aws/aws-containers/retail-store-sample-catalog)  | [Link](https://gallery.ecr.aws/aws-containers/retail-store-sample-catalog-chart)  | Product catalog API                     |
-| [Cart](./src/cart/)        | Java     | [Link](https://gallery.ecr.aws/aws-containers/retail-store-sample-cart)     | [Link](https://gallery.ecr.aws/aws-containers/retail-store-sample-cart-chart)     | User shopping carts API                 |
-| [Orders](./src/orders)     | Java     | [Link](https://gallery.ecr.aws/aws-containers/retail-store-sample-orders)   | [Link](https://gallery.ecr.aws/aws-containers/retail-store-sample-orders-chart)   | User orders API                         |
-| [Checkout](./src/checkout) | Node     | [Link](https://gallery.ecr.aws/aws-containers/retail-store-sample-checkout) | [Link](https://gallery.ecr.aws/aws-containers/retail-store-sample-checkout-chart) | API to orchestrate the checkout process |
-
-## Quickstart
-
-The following sections provide quickstart instructions for various platforms.
-
-### Docker
-
-This deployment method will run the application as a single container on your local machine using `docker`.
-
-Pre-requisites:
-
-- Docker installed locally
-
-Run the container:
-
+### Step 1: Initialization & FinOps
+```powershell
+./scripts/01-init-finops.ps1
 ```
-docker run -it --rm -p 8888:8080 public.ecr.aws/aws-containers/retail-store-sample-ui:1.0.0
-```
+Then uncomment `backend "s3" {}` in `terraform/providers.tf` and initialize Terraform remote state:
+```powershellPS C:\Users\DELL\OneDrive\Bureau\DO> aws --version
+>> terraform version
+>> helm version
+>> gh --version
+aws : The term 'aws' is not recognized as the name of a cmdlet, function, script file, or operable program. Check the 
+spelling of the name, or if a path was included, verify that the path is correct and try again.
+At line:1 char:1
++ aws --version
++ ~~~
+    + CategoryInfo          : ObjectNotFound: (aws:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
 
-Open the frontend in a browser window:
+terraform : The term 'terraform' is not recognized as the name of a cmdlet, function, script file, or operable 
+program. Check the spelling of the name, or if a path was included, verify that the path is correct and try again.     
+At line:2 char:1
++ terraform version
++ ~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (terraform:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
 
-```
-http://localhost:8888
-```
+helm : The term 'helm' is not recognized as the name of a cmdlet, function, script file, or operable program. Check 
+the spelling of the name, or if a path was included, verify that the path is correct and try again.
+At line:3 char:1
++ helm version
++ ~~~~
+    + CategoryInfo          : ObjectNotFound: (helm:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
 
-To stop the container in `docker` use Ctrl+C.
+gh : The term 'gh' is not recognized as the name of a cmdlet, function, script file, or operable program. Check the 
+spelling of the name, or if a path was included, verify that the path is correct and try again.
+At line:4 char:1
++ gh --version
++ ~~
+    + CategoryInfo          : ObjectNotFound: (gh:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
 
-### Docker Compose
-
-This deployment method will run the application on your local machine using `docker-compose`.
-
-Pre-requisites:
-
-- Docker installed locally
-
-Download the latest Docker Compose file and use `docker compose` to run the application containers:
-
-```
-wget https://github.com/aws-containers/retail-store-sample-app/releases/latest/download/docker-compose.yaml
-
-DB_PASSWORD='<some password>' docker compose --file docker-compose.yaml up
+PS C:\Users\DELL\OneDrive\Bureau\DO> 
+cd terraform
+terraform init -backend-config=backend.hcl
 ```
 
-Open the frontend in a browser window:
-
+### Step 2: Terraform Foundation (VPC, EKS, ECR, Jenkins, Observability)
+```powershell
+cd terraform
+terraform plan
+terraform apply -auto-approve
 ```
-http://localhost:8888
-```
-
-To stop the containers in `docker compose` use Ctrl+C. To delete all the containers and related resources run:
-
-```
-docker compose -f docker-compose.yaml down
-```
-
-### Kubernetes
-
-This deployment method will run the application in an existing Kubernetes cluster.
-
-Pre-requisites:
-
-- Kubernetes cluster
-- `kubectl` installed locally
-
-Use `kubectl` to run the application:
-
-```
-kubectl apply -f https://github.com/aws-containers/retail-store-sample-app/releases/latest/download/kubernetes.yaml
-kubectl wait --for=condition=available deployments --all
+Configure `kubectl`:
+```powershell
+aws eks update-kubeconfig --name eks-shopops --region us-east-1
+kubectl get nodes
 ```
 
-Get the URL for the frontend load balancer like so:
-
+### Step 3: Retail Store & DynamoDB Deployment
+```bash
+./scripts/03-deploy-app.sh
 ```
-kubectl get svc ui
+Test the storefront URL from `kubectl get svc ui -n retail` (`EXTERNAL-IP`).
+
+### Step 4: Jenkins CI/CD Pipeline
+1. Open `http://<jenkins_public_ip>:8080` (from `terraform output jenkins_url`).
+2. Retrieve initial password on Jenkins EC2: `sudo cat /var/lib/jenkins/secrets/initialAdminPassword`.
+3. Install suggested plugins, create a **Pipeline** job pointing to your `shopops` GitHub repo (`Jenkinsfile`), and configure the GitHub Webhook (`http://<jenkins_public_ip>:8080/github-webhook/`).
+
+### Step 5: Prometheus & Grafana Monitoring
+```bash
+./scripts/05-install-monitoring.sh
+```
+Port-forward Grafana (`kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80`), import Kubernetes cluster dashboards (e.g. ID `315` or `15661`), export JSON, and trigger a `CrashLoopBackOff` test pod in `retail` to verify `ShopOpsPodCrashLooping`.
+
+### Step 6: CloudWatch & Serverless Remediation
+Test the SNS → Lambda → DynamoDB (`shopops-incidents`) + S3 archive pipeline:
+```bash
+SNS_ARN=$(cd terraform && terraform output -raw sns_alerts_topic_arn)
+aws sns publish --topic-arn "$SNS_ARN" --subject "ShopOps Test Alarm" --message '{"AlarmName":"shopops-eks-node-high-cpu","NewStateValue":"ALARM","NewStateReason":"Threshold Crossed (>75%)"}'
+aws dynamodb scan --table-name shopops-incidents --region us-east-1
 ```
 
-To remove the application use `kubectl` again:
-
+### Step 7: HPA Resilience & FinOps Cleanup
+```bash
+./scripts/07-resilience-test.sh
 ```
-kubectl delete -f https://github.com/aws-containers/retail-store-sample-app/releases/latest/download/kubernetes.yaml
+Complete your 1-page post-mortem from `docs/post-mortem-template.md`, then **always run cleanup before the 4h Learner Lab session ends**:
+```bash
+./scripts/cleanup.sh
 ```
-
-### Terraform
-
-The following options are available to deploy the application using Terraform:
-
-| Name                                             | Description                                                                                                     |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| [Amazon EKS](./terraform/eks/default/)           | Deploys the application to Amazon EKS using other AWS services for dependencies, such as RDS, DynamoDB etc.     |
-| [Amazon EKS (Minimal)](./terraform/eks/minimal/) | Deploys the application to Amazon EKS using in-cluster dependencies instead of RDS, DynamoDB etc.               |
-| [Amazon ECS](./terraform/ecs/default/)           | Deploys the application to Amazon ECS using other AWS services for dependencies, such as RDS, DynamoDB etc.     |
-| [AWS App Runner](./terraform/apprunner/)         | Deploys the application to AWS App Runner using other AWS services for dependencies, such as RDS, DynamoDB etc. |
-
-## Security
-
-See [CONTRIBUTING](CONTRIBUTING.md#security-issue-notifications) for more information.
-
-## License
-
-This project is licensed under the MIT-0 License.
-
-This package depends on and may incorporate or retrieve a number of third-party
-software packages (such as open source packages) at install-time or build-time
-or run-time ("External Dependencies"). The External Dependencies are subject to
-license terms that you must accept in order to use this package. If you do not
-accept all of the applicable license terms, you should not use this package. We
-recommend that you consult your company’s open source approval policy before
-proceeding.
-
-Provided below is a list of External Dependencies and the applicable license
-identification as indicated by the documentation associated with the External
-Dependencies as of Amazon's most recent review.
-
-THIS INFORMATION IS PROVIDED FOR CONVENIENCE ONLY. AMAZON DOES NOT PROMISE THAT
-THE LIST OR THE APPLICABLE TERMS AND CONDITIONS ARE COMPLETE, ACCURATE, OR
-UP-TO-DATE, AND AMAZON WILL HAVE NO LIABILITY FOR ANY INACCURACIES. YOU SHOULD
-CONSULT THE DOWNLOAD SITES FOR THE EXTERNAL DEPENDENCIES FOR THE MOST COMPLETE
-AND UP-TO-DATE LICENSING INFORMATION.
-
-YOUR USE OF THE EXTERNAL DEPENDENCIES IS AT YOUR SOLE RISK. IN NO EVENT WILL
-AMAZON BE LIABLE FOR ANY DAMAGES, INCLUDING WITHOUT LIMITATION ANY DIRECT,
-INDIRECT, CONSEQUENTIAL, SPECIAL, INCIDENTAL, OR PUNITIVE DAMAGES (INCLUDING
-FOR ANY LOSS OF GOODWILL, BUSINESS INTERRUPTION, LOST PROFITS OR DATA, OR
-COMPUTER FAILURE OR MALFUNCTION) ARISING FROM OR RELATING TO THE EXTERNAL
-DEPENDENCIES, HOWEVER CAUSED AND REGARDLESS OF THE THEORY OF LIABILITY, EVEN
-IF AMAZON HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGES. THESE LIMITATIONS
-AND DISCLAIMERS APPLY EXCEPT TO THE EXTENT PROHIBITED BY APPLICABLE LAW.
-
-MariaDB Community License - [LICENSE](https://mariadb.com/kb/en/mariadb-licenses/)
-MySQL Community Edition - [LICENSE](https://github.com/mysql/mysql-server/blob/8.0/LICENSE)

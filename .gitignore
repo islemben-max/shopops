@@ -40,3 +40,5 @@ screenshots
 !.yarn/releases
 !.yarn/sdks
 !.yarn/versions
+terraform/.build/
+
